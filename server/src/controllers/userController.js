@@ -1,5 +1,7 @@
 import User from '../models/User.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../config/cloudinary.js';
+import { isCloudinaryConfigured } from '../config/env.js';
+import { escapeRegex } from '../utils/regex.js';
 import fs from 'fs/promises';
 
 // Get current user
@@ -12,12 +14,17 @@ export const getCurrentUser = async (req, res) => {
   }
 };
 
-// Get user by ID
+// Get user by ID (never expose email or OAuth IDs for other users)
 export const getUserById = async (req, res) => {
   try {
     const { id } = req.params;
+    const isSelf = String(id) === String(req.userId);
 
-    const user = await User.findById(id).select('-passwordHash -refreshTokens -resetPasswordToken -resetPasswordExpires');
+    const projection = isSelf
+      ? '-passwordHash -refreshTokens -resetPasswordToken -resetPasswordExpires -oauthProviders.providerId'
+      : 'name username avatarUrl bio isOnline lastSeen createdAt';
+
+    const user = await User.findById(id).select(projection);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -69,6 +76,15 @@ export const uploadAvatar = async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    if (!isCloudinaryConfigured()) {
+      await fs.unlink(req.file.path).catch((err) =>
+        console.error('Failed to delete local file:', err)
+      );
+      return res.status(503).json({
+        message: 'Avatar uploads are disabled because Cloudinary is not configured',
+      });
     }
 
     const user = await User.findById(req.userId);
@@ -157,27 +173,92 @@ export const changePassword = async (req, res) => {
   }
 };
 
-// Search users (for username search → start chat feature)
+// Rank candidate users for predictive search (exact > prefix > word prefix > substring > fuzzy subsequence)
+const isSubsequence = (needle, haystack) => {
+  let i = 0;
+  let j = 0;
+  while (i < needle.length && j < haystack.length) {
+    if (needle[i] === haystack[j]) i += 1;
+    j += 1;
+  }
+  return i === needle.length;
+};
+
+const scoreUserMatch = (user, rawQuery) => {
+  const q = rawQuery.toLowerCase();
+  const username = (user.username || '').toLowerCase();
+  const name = (user.name || '').toLowerCase();
+
+  if (username === q) return 0;
+  if (username.startsWith(q)) return 1;
+  if (name.startsWith(q)) return 2;
+  if (name.split(/\s+/).some((word) => word.startsWith(q))) return 3;
+  if (username.includes(q) || name.includes(q)) return 4;
+  if (q.length >= 2 && (isSubsequence(q, username) || isSubsequence(q, name))) return 5;
+  return 99;
+};
+
+// Search users (predictive search across username and name with relevance ranking)
 export const searchUsers = async (req, res) => {
   try {
     const { q } = req.query;
     const currentUserId = req.userId;
 
-    if (!q || q.trim().length === 0) {
+    const cleaned = (q || '').trim().replace(/^@+/, '');
+    if (cleaned.length === 0) {
       return res.json({ users: [] });
     }
 
-    // Search by username (partial, case-insensitive)
-    // Limit to 10 results as per spec
-    const users = await User.find(
+    const safeQuery = escapeRegex(cleaned);
+    const directMatches = await User.find(
       {
-        _id: { $ne: currentUserId }, // Exclude current user
-        username: { $regex: q, $options: 'i' }, // Case-insensitive partial match
+        _id: { $ne: currentUserId },
+        $or: [
+          { username: { $regex: safeQuery, $options: 'i' } },
+          { name: { $regex: safeQuery, $options: 'i' } },
+        ],
       },
-      '_id username avatarUrl' // Only return minimal fields
-    ).limit(10);
+      '_id name username avatarUrl isOnline'
+    )
+      .limit(50)
+      .lean();
 
-    res.json({ users });
+    let candidates = directMatches;
+
+    // Add light fuzzy subsequence suggestions when direct matches are sparse
+    if (directMatches.length < 10 && cleaned.length >= 2 && cleaned.length <= 20) {
+      const existingIds = directMatches.map((u) => u._id);
+      const escapedChars = cleaned.split('').map(escapeRegex).join('.*');
+      const fuzzyMatches = await User.find(
+        {
+          _id: { $ne: currentUserId, $nin: existingIds },
+          $or: [
+            { username: { $regex: escapedChars, $options: 'i' } },
+            { name: { $regex: escapedChars, $options: 'i' } },
+          ],
+        },
+        '_id name username avatarUrl isOnline'
+      )
+        .limit(20)
+        .lean();
+
+      candidates = [...directMatches, ...fuzzyMatches];
+    }
+
+    const ranked = candidates
+      .map((user) => ({ user, score: scoreUserMatch(user, cleaned) }))
+      .filter((entry) => entry.score < 99)
+      .sort((a, b) => {
+        if (a.score !== b.score) return a.score - b.score;
+        if (Boolean(a.user.isOnline) !== Boolean(b.user.isOnline)) {
+          return a.user.isOnline ? -1 : 1;
+        }
+        return (a.user.username || '').localeCompare(b.user.username || '');
+      })
+      .slice(0, 10)
+      .map((entry) => entry.user);
+
+    res.json({ users: ranked });
   } catch (error) {
     console.error('Search users error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -188,9 +269,12 @@ export const searchUsers = async (req, res) => {
 export const getAllUsers = async (req, res) => {
   try {
     const users = await User.find(
-      { _id: { $ne: req.userId } }, // Exclude current user
-      '_id username avatarUrl'
-    ).limit(50); // Limit to 50 users
+      { _id: { $ne: req.userId } },
+      '_id name username avatarUrl isOnline'
+    )
+      .sort({ isOnline: -1, username: 1 })
+      .limit(50)
+      .lean();
 
     res.json({ users });
   } catch (error) {

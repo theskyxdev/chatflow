@@ -43,7 +43,9 @@ export const loginValidator = [
   body('identifier')
     .trim()
     .notEmpty()
-    .withMessage('Email or username is required'),
+    .withMessage('Email or username is required')
+    .if((value) => typeof value === 'string' && value.includes('@'))
+    .normalizeEmail(),
   body('password')
     .notEmpty()
     .withMessage('Password is required'),
@@ -157,5 +159,13 @@ export const mongoIdValidator = [
   param('id')
     .isMongoId()
     .withMessage('Invalid ID format'),
+  validate,
+];
+
+// Conversation ID param validator
+export const conversationIdValidator = [
+  param('conversationId')
+    .isMongoId()
+    .withMessage('Invalid conversation ID format'),
   validate,
 ];

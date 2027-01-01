@@ -4,22 +4,24 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 import useAuthStore from '../../store/useAuthStore';
-import useThemeStore from '../../store/useThemeStore';
+import useChatStore from '../../store/useChatStore';
 import api from '../../config/api';
 import MainLayout from '../../components/layout/MainLayout';
+import Avatar from '../../components/common/Avatar';
 import { updateProfileSchema } from '../../utils/validation';
 
 function ProfilePage() {
   const { userId } = useParams();
   const navigate = useNavigate();
   const { user: currentUser, updateProfile, uploadAvatar } = useAuthStore();
-  const { theme, toggleTheme } = useThemeStore();
+  const { createConversation, setCurrentConversation, updateUserAvatar } = useChatStore();
   const [profile, setProfile] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isOwnProfile, setIsOwnProfile] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isStartingChat, setIsStartingChat] = useState(false);
 
   const {
     register,
@@ -89,8 +91,12 @@ function ProfilePage() {
       const result = await uploadAvatar(file);
       if (result.success) {
         toast.success('Profile picture updated successfully!');
-        // Update profile state with new avatar
-        setProfile(prev => ({ ...prev, avatarUrl: currentUser.avatarUrl }));
+        const newAvatarUrl = result.avatarUrl;
+        setProfile((prev) => (prev ? { ...prev, avatarUrl: newAvatarUrl } : prev));
+        setAvatarPreview(null);
+        if (currentUser?._id) {
+          updateUserAvatar(currentUser._id, newAvatarUrl);
+        }
       } else {
         toast.error(result.error || 'Failed to upload image');
         setAvatarPreview(null);
@@ -100,6 +106,20 @@ function ProfilePage() {
       setAvatarPreview(null);
     } finally {
       setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleStartChat = async () => {
+    if (!profile?._id) return;
+    setIsStartingChat(true);
+    try {
+      const conversation = await createConversation(profile._id);
+      await setCurrentConversation(conversation);
+      navigate('/chat');
+    } catch (error) {
+      toast.error('Failed to start conversation');
+    } finally {
+      setIsStartingChat(false);
     }
   };
 
@@ -117,7 +137,7 @@ function ProfilePage() {
 
   if (isLoading) {
     return (
-      <MainLayout user={currentUser} theme={theme} onThemeToggle={toggleTheme}>
+      <MainLayout user={currentUser}>
         <div className="flex items-center justify-center h-full">
           <div className="text-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
@@ -130,7 +150,7 @@ function ProfilePage() {
 
   if (!profile) {
     return (
-      <MainLayout user={currentUser} theme={theme} onThemeToggle={toggleTheme}>
+      <MainLayout user={currentUser}>
         <div className="flex items-center justify-center h-full">
           <div className="text-center">
             <p className="text-gray-500 mb-4">Profile not found</p>
@@ -144,7 +164,7 @@ function ProfilePage() {
   }
 
   return (
-    <MainLayout user={currentUser} theme={theme} onThemeToggle={toggleTheme}>
+    <MainLayout user={currentUser}>
       <div className="max-w-2xl mx-auto">
         {/* Back to Chat Button */}
         <div className="mb-4">
@@ -163,10 +183,10 @@ function ProfilePage() {
           {/* Profile Header */}
           <div className="flex flex-col items-center mb-8">
             <div className="relative">
-              <img
-                src={avatarPreview || profile.avatarUrl || 'https://via.placeholder.com/128'}
-                alt={profile.name}
-                className="w-32 h-32 rounded-full border-4 border-primary-200 dark:border-primary-800 object-cover"
+              <Avatar
+                src={avatarPreview || profile.avatarUrl}
+                name={profile.name || profile.username}
+                className="w-32 h-32 text-3xl border-4 border-primary-200 dark:border-primary-800"
               />
               {isOwnProfile && (
                 <label className="absolute bottom-0 right-0 p-2 bg-primary-600 rounded-full cursor-pointer hover:bg-primary-700 transition shadow-lg">
@@ -293,10 +313,12 @@ function ProfilePage() {
                   </>
                 ) : (
                   <button
-                    onClick={() => navigate('/chat')}
+                    type="button"
+                    onClick={handleStartChat}
+                    disabled={isStartingChat}
                     className="btn btn-primary w-full"
                   >
-                    Start Chat
+                    {isStartingChat ? 'Opening chat...' : 'Start Chat'}
                   </button>
                 )}
               </div>

@@ -1,62 +1,119 @@
 import { io } from 'socket.io-client';
+import { refreshAccessToken } from './api';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
 let socket = null;
-let currentToken = null;
+let socketToken = null;
+let hasConnectedOnce = false;
+let isRefreshingForSocket = false;
+let authFailureHandler = null;
+const reconnectListeners = new Set();
+const socketStateListeners = new Set();
+
+const notifySocketState = () => {
+  for (const listener of socketStateListeners) {
+    listener(socket);
+  }
+};
+
+export const setSocketAuthFailureHandler = (handler) => {
+  authFailureHandler = handler;
+};
+
+export const onSocketReconnect = (listener) => {
+  reconnectListeners.add(listener);
+  return () => reconnectListeners.delete(listener);
+};
+
+export const subscribeSocket = (listener) => {
+  socketStateListeners.add(listener);
+  return () => socketStateListeners.delete(listener);
+};
 
 export const initializeSocket = (token) => {
-  // If socket already exists and token hasn't changed, reuse it
-  if (socket && socket.connected && currentToken === token) {
+  const effectiveToken = token || localStorage.getItem('accessToken');
+
+  if (socket && socketToken === effectiveToken) {
+    if (!socket.connected) {
+      socket.connect();
+    }
     return socket;
   }
 
-  // Disconnect existing socket if token changed
+  // Tear down existing socket if token/user changed
   if (socket) {
+    socket.removeAllListeners();
     socket.disconnect();
     socket = null;
   }
 
-  currentToken = token;
-  
+  socketToken = effectiveToken;
+  hasConnectedOnce = false;
+  isRefreshingForSocket = false;
+
   socket = io(SOCKET_URL, {
-    auth: {
-      token,
+    // Always pull the latest access token on every connect/reconnect attempt
+    auth: (cb) => {
+      cb({ token: localStorage.getItem('accessToken') || socketToken });
     },
     reconnection: true,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 5000,
-    reconnectionAttempts: 5,
+    reconnectionAttempts: 10,
   });
 
   socket.on('connect', () => {
-    // Socket connected
+    const isReconnect = hasConnectedOnce;
+    hasConnectedOnce = true;
+    socketToken = localStorage.getItem('accessToken') || socketToken;
+    isRefreshingForSocket = false;
+
+    if (isReconnect) {
+      for (const listener of reconnectListeners) {
+        listener();
+      }
+    }
   });
 
-  socket.on('disconnect', (reason) => {
-    // Socket disconnected
+  socket.on('connect_error', async (error) => {
+    const message = error?.message || '';
+    console.error('Socket connection error:', message);
+
+    if (message.includes('Authentication error') && !isRefreshingForSocket) {
+      isRefreshingForSocket = true;
+      try {
+        const newToken = await refreshAccessToken();
+        socketToken = newToken;
+        if (socket && !socket.connected) {
+          socket.connect();
+        }
+      } catch (refreshErr) {
+        console.error('Socket token refresh failed:', refreshErr.message);
+        disconnectSocket();
+        authFailureHandler?.();
+      } finally {
+        isRefreshingForSocket = false;
+      }
+    }
   });
 
-  socket.on('connect_error', (error) => {
-    console.error('Socket connection error:', error.message);
-  });
-
+  notifySocketState();
   return socket;
 };
 
-export const getSocket = () => {
-  if (!socket) {
-    console.warn('Socket not initialized');
-  }
-  return socket;
-};
+export const getSocket = () => socket;
 
 export const disconnectSocket = () => {
   if (socket) {
+    socket.removeAllListeners();
     socket.disconnect();
     socket = null;
-    currentToken = null;
   }
+  socketToken = null;
+  hasConnectedOnce = false;
+  isRefreshingForSocket = false;
+  notifySocketState();
 };
 
 export default { initializeSocket, getSocket, disconnectSocket };

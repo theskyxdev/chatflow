@@ -6,6 +6,11 @@ import useAuthStore from '../../store/useAuthStore';
 import useThemeStore from '../../store/useThemeStore';
 import MainLayout from '../../components/layout/MainLayout';
 import { changePasswordSchema } from '../../utils/validation';
+import {
+  isBrowserNotificationSupported,
+  requestNotificationPermission,
+  playMessageSound,
+} from '../../utils/notifications';
 
 function SettingsPage() {
   const { user, changePassword, logout } = useAuthStore();
@@ -35,6 +40,30 @@ function SettingsPage() {
       toast.error(result.error);
     }
     setIsSubmitting(false);
+  };
+
+  const handleToggleSound = () => {
+    const nextEnabled = !soundEnabled;
+    toggleSound();
+    if (nextEnabled) {
+      playMessageSound();
+    }
+  };
+
+  const handleToggleNotifications = async () => {
+    const nextEnabled = !notificationsEnabled;
+    if (nextEnabled) {
+      if (!isBrowserNotificationSupported()) {
+        toast.error('Browser notifications are not supported in this browser');
+        return;
+      }
+      const permission = await requestNotificationPermission();
+      if (permission !== 'granted') {
+        toast.error('Notification permission denied in browser settings');
+        return;
+      }
+    }
+    toggleNotifications();
   };
 
   const handleLogout = async () => {
@@ -88,7 +117,8 @@ function SettingsPage() {
                 </p>
               </div>
               <button
-                onClick={toggleSound}
+                type="button"
+                onClick={handleToggleSound}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
                   soundEnabled ? 'bg-primary-600' : 'bg-gray-300'
                 }`}
@@ -109,7 +139,8 @@ function SettingsPage() {
                 </p>
               </div>
               <button
-                onClick={toggleNotifications}
+                type="button"
+                onClick={handleToggleNotifications}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
                   notificationsEnabled ? 'bg-primary-600' : 'bg-gray-300'
                 }`}

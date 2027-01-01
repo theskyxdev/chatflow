@@ -1,6 +1,8 @@
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import User from '../models/User.js';
+import { emitToParticipants } from '../socket/socketHandler.js';
+import { escapeRegex } from '../utils/regex.js';
 
 // Get all conversations for current user
 export const getConversations = async (req, res) => {
@@ -80,10 +82,16 @@ export const createConversation = async (req, res) => {
     let conversation = await Conversation.findBetweenUsers(userId, participantId);
 
     if (conversation) {
-      // Populate participants
+      // Populate participants and lastMessage
       await conversation.populate('participants', 'name username avatarUrl isOnline lastSeen');
+      await conversation.populate('lastMessage');
+      const unreadCount = await Message.countDocuments({
+        conversationId: conversation._id,
+        senderId: { $ne: userId },
+        status: { $ne: 'seen' },
+      });
       return res.json({
-        conversation,
+        conversation: { ...conversation.toObject(), unreadCount },
         isNew: false,
       });
     }
@@ -94,9 +102,14 @@ export const createConversation = async (req, res) => {
     });
 
     await conversation.populate('participants', 'name username avatarUrl isOnline lastSeen');
+    const conversationObj = { ...conversation.toObject(), unreadCount: 0 };
+
+    // Notify both participants live so the recipient's list updates immediately
+    const io = req.app.get('io');
+    emitToParticipants(io, conversation, 'new_conversation', conversationObj);
 
     res.status(201).json({
-      conversation,
+      conversation: conversationObj,
       isNew: true,
     });
   } catch (error) {
@@ -126,6 +139,12 @@ export const deleteConversation = async (req, res) => {
     // Delete conversation
     await Conversation.findByIdAndDelete(id);
 
+    // Notify both participants live so the chat disappears immediately
+    const io = req.app.get('io');
+    emitToParticipants(io, conversation, 'conversation_deleted', {
+      conversationId: String(id),
+    });
+
     res.json({ message: 'Conversation deleted successfully' });
   } catch (error) {
     console.error('Delete conversation error:', error);
@@ -143,12 +162,14 @@ export const searchConversations = async (req, res) => {
       return res.json({ conversations: [] });
     }
 
-    // Find users matching the search query
+    // Find other users matching the search query (escaped & excluding self)
+    const safeQuery = escapeRegex(q.trim());
     const users = await User.find(
       {
+        _id: { $ne: userId },
         $or: [
-          { name: { $regex: q, $options: 'i' } },
-          { username: { $regex: q, $options: 'i' } },
+          { name: { $regex: safeQuery, $options: 'i' } },
+          { username: { $regex: safeQuery, $options: 'i' } },
         ],
       },
       '_id'

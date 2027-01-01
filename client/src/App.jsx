@@ -8,6 +8,7 @@ import LoginPage from './pages/Auth/LoginPage';
 import RegisterPage from './pages/Auth/RegisterPage';
 import ForgotPasswordPage from './pages/Auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/Auth/ResetPasswordPage';
+import OAuthCallbackPage from './pages/Auth/OAuthCallbackPage';
 import ChatPage from './pages/Chat/ChatPage';
 import ProfilePage from './pages/Profile/ProfilePage';
 import SettingsPage from './pages/Settings/SettingsPage';
@@ -45,6 +46,10 @@ function App() {
         <Route 
           path="/reset-password/:token" 
           element={<ResetPasswordPage />} 
+        />
+        <Route 
+          path="/auth/callback" 
+          element={<OAuthCallbackPage />} 
         />
 
         {/* Protected routes */}

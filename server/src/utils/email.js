@@ -1,8 +1,13 @@
 import nodemailer from 'nodemailer';
+import { isEmailConfigured } from '../config/env.js';
 
 // Create reusable transporter
 const createTransporter = () => {
-  return nodemailer.createTransporter({
+  if (!isEmailConfigured()) {
+    throw new Error('Email service is not configured');
+  }
+
+  return nodemailer.createTransport({
     service: process.env.EMAIL_SERVICE || 'gmail',
     auth: {
       user: process.env.EMAIL_USER,
@@ -68,6 +73,10 @@ export const sendPasswordResetEmail = async (email, resetToken, userName) => {
 };
 
 export const sendWelcomeEmail = async (email, userName) => {
+  if (!isEmailConfigured()) {
+    return;
+  }
+
   const transporter = createTransporter();
 
   const mailOptions = {

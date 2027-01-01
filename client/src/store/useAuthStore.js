@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import api from '../config/api';
-import { initializeSocket, disconnectSocket } from '../config/socket';
+import api, { setTokenRefreshListener, setAuthFailureListener } from '../config/api';
+import { initializeSocket, disconnectSocket, setSocketAuthFailureHandler } from '../config/socket';
+import useChatStore from './useChatStore';
 
 const useAuthStore = create((set, get) => ({
   user: null,
@@ -70,7 +71,9 @@ const useAuthStore = create((set, get) => ({
   logout: async () => {
     try {
       const { refreshToken } = get();
-      await api.post('/auth/logout', { refreshToken });
+      if (refreshToken && get().accessToken) {
+        await api.post('/auth/logout', { refreshToken });
+      }
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
@@ -78,6 +81,7 @@ const useAuthStore = create((set, get) => ({
       localStorage.removeItem('refreshToken');
       
       disconnectSocket();
+      useChatStore.getState().clearChatState();
       
       set({
         user: null,
@@ -137,8 +141,8 @@ const useAuthStore = create((set, get) => ({
       set((state) => ({
         user: { ...state.user, avatarUrl: data.avatarUrl },
       }));
-      
-      return { success: true };
+
+      return { success: true, avatarUrl: data.avatarUrl };
     } catch (error) {
       const message = error.response?.data?.message || 'Upload failed';
       return { success: false, error: message };
@@ -156,8 +160,57 @@ const useAuthStore = create((set, get) => ({
     }
   },
 
+  // Exchange one-time OAuth code for tokens & user
+  exchangeOAuthCode: async (code) => {
+    set({ isLoading: true, error: null });
+    try {
+      const { data } = await api.post('/auth/oauth/exchange', { code });
+
+      localStorage.setItem('accessToken', data.accessToken);
+      localStorage.setItem('refreshToken', data.refreshToken);
+
+      set({
+        user: data.user,
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        isAuthenticated: true,
+        isLoading: false,
+      });
+
+      initializeSocket(data.accessToken);
+
+      return { success: true };
+    } catch (error) {
+      const message = error.response?.data?.message || 'OAuth login failed';
+      set({ error: message, isLoading: false });
+      return { success: false, error: message };
+    }
+  },
+
   // Clear error
   clearError: () => set({ error: null }),
 }));
+
+// Keep store token synced after silent refresh
+setTokenRefreshListener((newAccessToken) => {
+  useAuthStore.setState({ accessToken: newAccessToken });
+});
+
+const clearSessionLocally = () => {
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('refreshToken');
+  disconnectSocket();
+  useChatStore.getState().clearChatState();
+  useAuthStore.setState({
+    user: null,
+    accessToken: null,
+    refreshToken: null,
+    isAuthenticated: false,
+  });
+};
+
+// Clear auth state if HTTP or socket refresh fails permanently (no hard reload)
+setAuthFailureListener(clearSessionLocally);
+setSocketAuthFailureHandler(clearSessionLocally);
 
 export default useAuthStore;

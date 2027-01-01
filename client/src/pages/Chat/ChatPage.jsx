@@ -1,48 +1,79 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import useSocket from '../../hooks/useSocket';
-import useThemeStore from '../../store/useThemeStore';
 import MainLayout from '../../components/layout/MainLayout';
 import ConversationList from '../../components/chat/ConversationList';
 import ChatWindow from '../../components/chat/ChatWindow';
 import SearchUsers from '../../components/chat/SearchUsers';
 import EmptyState from '../../components/common/EmptyState';
 
+const extractId = (value) => {
+  if (!value) return '';
+  if (typeof value === 'object') return String(value._id || '');
+  return String(value);
+};
+
 function ChatPage() {
   const { user } = useAuthStore();
-  const { currentConversation, conversations, isLoadingConversations } = useChatStore();
-  const { toggleTheme, theme } = useThemeStore();
-  const { socket } = useSocket();
+  const {
+    currentConversation,
+    conversations,
+    isLoadingConversations,
+    setCurrentConversation,
+  } = useChatStore();
+  useSocket();
+
   const [showSearch, setShowSearch] = useState(false);
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [conversationFilter, setConversationFilter] = useState('');
 
   useEffect(() => {
-    // Fetch conversations on mount
     useChatStore.getState().fetchConversations();
   }, []);
 
+  const currentUserId = extractId(user);
+
+  const filteredConversations = useMemo(() => {
+    const query = conversationFilter.trim().toLowerCase();
+    if (!query) return conversations;
+
+    return conversations.filter((conv) => {
+      const otherUser = (conv.participants || []).find(
+        (p) => extractId(p) !== currentUserId
+      );
+      const nameMatch = otherUser?.name?.toLowerCase().includes(query);
+      const usernameMatch = otherUser?.username?.toLowerCase().includes(query);
+      const messageMatch = conv.lastMessage?.text?.toLowerCase().includes(query);
+      return Boolean(nameMatch || usernameMatch || messageMatch);
+    });
+  }, [conversations, conversationFilter, currentUserId]);
+
+  const handleBackToList = () => {
+    setCurrentConversation(null);
+  };
+
   return (
-    <MainLayout 
+    <MainLayout
       user={user}
-      onThemeToggle={toggleTheme}
-      theme={theme}
-      onMenuClick={() => setShowSidebar(!showSidebar)}
+      onMenuClick={currentConversation ? handleBackToList : undefined}
     >
       <div className="flex h-full gap-4">
-        {/* Sidebar */}
-        <div className={`
-          w-full md:w-80 flex flex-col bg-white dark:bg-dark-900 rounded-xl border border-gray-200 dark:border-dark-800
-          ${showSidebar ? 'block' : 'hidden md:block'}
-        `}>
+        {/* Sidebar: on mobile, visible only when no conversation is open */}
+        <div
+          className={`w-full md:w-80 flex-col bg-white dark:bg-dark-900 rounded-xl border border-gray-200 dark:border-dark-800 ${
+            currentConversation ? 'hidden md:flex' : 'flex'
+          }`}
+        >
           {/* Header */}
           <div className="p-4 border-b border-gray-200 dark:border-dark-800">
             <div className="flex items-center justify-between mb-4">
               <h1 className="text-xl font-bold">Messages</h1>
               <button
-                onClick={() => setShowSearch(!showSearch)}
+                type="button"
+                onClick={() => setShowSearch((prev) => !prev)}
                 className="p-2 hover:bg-gray-100 dark:hover:bg-dark-800 rounded-lg transition"
-                title="Search users"
+                title={showSearch ? 'Close user search' : 'Search users'}
+                aria-label={showSearch ? 'Close user search' : 'Search users'}
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -50,15 +81,30 @@ function ChatPage() {
               </button>
             </div>
 
-            {/* Search or Filter */}
+            {/* Search users or filter existing conversations */}
             {showSearch ? (
               <SearchUsers onSelect={() => setShowSearch(false)} />
             ) : (
-              <input
-                type="text"
-                placeholder="Search conversations..."
-                className="input py-2 text-sm"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  value={conversationFilter}
+                  onChange={(e) => setConversationFilter(e.target.value)}
+                  placeholder="Search conversations..."
+                  className="input py-2 text-sm pr-8"
+                  aria-label="Search conversations"
+                />
+                {conversationFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setConversationFilter('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                    aria-label="Clear search"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -81,16 +127,20 @@ function ChatPage() {
                 <p>No conversations yet</p>
                 <p className="text-sm">Start a new conversation by searching for users</p>
               </div>
+            ) : filteredConversations.length === 0 ? (
+              <div className="p-4 text-center text-gray-500">
+                <p>No conversations match "{conversationFilter}"</p>
+              </div>
             ) : (
-              <ConversationList conversations={conversations} />
+              <ConversationList conversations={filteredConversations} />
             )}
           </div>
         </div>
 
-        {/* Chat Window */}
+        {/* Chat Window: on mobile, visible only when a conversation is open */}
         {currentConversation ? (
           <div className="flex-1 flex flex-col bg-white dark:bg-dark-900 rounded-xl border border-gray-200 dark:border-dark-800 overflow-hidden">
-            <ChatWindow conversation={currentConversation} onBack={() => setShowSidebar(true)} />
+            <ChatWindow conversation={currentConversation} onBack={handleBackToList} />
           </div>
         ) : (
           <div className="flex-1 hidden md:flex">

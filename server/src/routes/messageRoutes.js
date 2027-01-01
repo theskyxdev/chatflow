@@ -13,6 +13,7 @@ import {
   paginationValidator,
   searchValidator,
   mongoIdValidator,
+  conversationIdValidator,
 } from '../middleware/validators.js';
 import { messageLimiter } from '../middleware/rateLimiter.js';
 
@@ -22,10 +23,10 @@ const router = express.Router();
 router.use(authenticate);
 
 router.get('/search', searchValidator, searchMessages);
-router.get('/:conversationId', paginationValidator, getMessages);
+router.get('/:conversationId', conversationIdValidator, paginationValidator, getMessages);
 router.post('/', messageLimiter, sendMessageValidator, sendMessage);
 router.put('/:id/seen', mongoIdValidator, markMessageAsSeen);
-router.put('/conversation/:conversationId/seen', mongoIdValidator, markConversationAsSeen);
+router.put('/conversation/:conversationId/seen', conversationIdValidator, markConversationAsSeen);
 router.delete('/:id', mongoIdValidator, deleteMessage);
 
 export default router;
