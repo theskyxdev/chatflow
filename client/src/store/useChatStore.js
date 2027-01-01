@@ -454,23 +454,25 @@ const useChatStore = create((set, get) => ({
     }
   },
 
+  // Remove a conversation locally (e.g. from conversation_deleted socket event)
+  removeConversation: (conversationId) => {
+    const targetId = String(conversationId);
+    set((state) => ({
+      conversations: state.conversations.filter((c) => extractId(c) !== targetId),
+      currentConversation:
+        extractId(state.currentConversation) === targetId
+          ? null
+          : state.currentConversation,
+      messages:
+        extractId(state.currentConversation) === targetId ? [] : state.messages,
+    }));
+  },
+
   // Delete conversation
   deleteConversation: async (conversationId) => {
     try {
       await api.delete(`/conversations/${conversationId}`);
-
-      set((state) => ({
-        conversations: state.conversations.filter((c) => extractId(c) !== String(conversationId)),
-        currentConversation:
-          extractId(state.currentConversation) === String(conversationId)
-            ? null
-            : state.currentConversation,
-        messages:
-          extractId(state.currentConversation) === String(conversationId)
-            ? []
-            : state.messages,
-      }));
-
+      get().removeConversation(conversationId);
       return { success: true };
     } catch (error) {
       console.error('Delete conversation error:', error);

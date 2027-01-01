@@ -36,6 +36,11 @@ const attachListenersForSocket = (socket) => {
     useChatStore.getState().upsertConversation(conversation);
   };
 
+  const handleConversationDeleted = ({ conversationId } = {}) => {
+    if (!conversationId) return;
+    useChatStore.getState().removeConversation(conversationId);
+  };
+
   const handleOnlineUsers = ({ userIds } = {}) => {
     useChatStore.getState().setOnlineUsers(userIds || []);
   };
@@ -97,6 +102,7 @@ const attachListenersForSocket = (socket) => {
 
   socket.on('receive_message', handleReceiveMessage);
   socket.on('new_conversation', handleNewConversation);
+  socket.on('conversation_deleted', handleConversationDeleted);
   socket.on('online_users', handleOnlineUsers);
   socket.on('message_delivered', handleMessageDelivered);
   socket.on('message_read', handleMessageRead);
@@ -112,6 +118,7 @@ const attachListenersForSocket = (socket) => {
       unsubscribeReconnect();
       socket.off('receive_message', handleReceiveMessage);
       socket.off('new_conversation', handleNewConversation);
+      socket.off('conversation_deleted', handleConversationDeleted);
       socket.off('online_users', handleOnlineUsers);
       socket.off('message_delivered', handleMessageDelivered);
       socket.off('message_read', handleMessageRead);

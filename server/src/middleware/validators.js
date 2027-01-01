@@ -161,3 +161,11 @@ export const mongoIdValidator = [
     .withMessage('Invalid ID format'),
   validate,
 ];
+
+// Conversation ID param validator
+export const conversationIdValidator = [
+  param('conversationId')
+    .isMongoId()
+    .withMessage('Invalid conversation ID format'),
+  validate,
+];

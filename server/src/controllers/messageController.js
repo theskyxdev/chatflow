@@ -1,6 +1,7 @@
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
-import { emitToParticipants, isUserOnline } from '../socket/socketHandler.js';
+import { emitToParticipants, isUserOnline, isValidObjectId } from '../socket/socketHandler.js';
+import { escapeRegex } from '../utils/regex.js';
 
 // Get messages for a conversation
 export const getMessages = async (req, res) => {
@@ -223,13 +224,18 @@ export const searchMessages = async (req, res) => {
       return res.json({ messages: [] });
     }
 
-    // Build query
+    // Build query with escaped regex input
+    const safeQuery = escapeRegex(q.trim());
     const query = {
-      text: { $regex: q, $options: 'i' },
+      text: { $regex: safeQuery, $options: 'i' },
     };
 
     // If conversationId provided, search within that conversation
     if (conversationId) {
+      if (!isValidObjectId(String(conversationId))) {
+        return res.status(400).json({ message: 'Invalid conversation ID format' });
+      }
+
       // Verify user is participant
       const conversation = await Conversation.findOne({
         _id: conversationId,

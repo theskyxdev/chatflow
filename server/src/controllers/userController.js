@@ -1,6 +1,7 @@
 import User from '../models/User.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../config/cloudinary.js';
 import { isCloudinaryConfigured } from '../config/env.js';
+import { escapeRegex } from '../utils/regex.js';
 import fs from 'fs/promises';
 
 // Get current user
@@ -13,12 +14,17 @@ export const getCurrentUser = async (req, res) => {
   }
 };
 
-// Get user by ID
+// Get user by ID (never expose email or OAuth IDs for other users)
 export const getUserById = async (req, res) => {
   try {
     const { id } = req.params;
+    const isSelf = String(id) === String(req.userId);
 
-    const user = await User.findById(id).select('-passwordHash -refreshTokens -resetPasswordToken -resetPasswordExpires');
+    const projection = isSelf
+      ? '-passwordHash -refreshTokens -resetPasswordToken -resetPasswordExpires -oauthProviders.providerId'
+      : 'name username avatarUrl bio isOnline lastSeen createdAt';
+
+    const user = await User.findById(id).select(projection);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -177,12 +183,13 @@ export const searchUsers = async (req, res) => {
       return res.json({ users: [] });
     }
 
-    // Search by username (partial, case-insensitive)
+    // Search by username (partial, case-insensitive, regex-escaped)
     // Limit to 10 results as per spec
+    const safeQuery = escapeRegex(q.trim());
     const users = await User.find(
       {
         _id: { $ne: currentUserId }, // Exclude current user
-        username: { $regex: q, $options: 'i' }, // Case-insensitive partial match
+        username: { $regex: safeQuery, $options: 'i' }, // Case-insensitive partial match
       },
       '_id username avatarUrl' // Only return minimal fields
     ).limit(10);
