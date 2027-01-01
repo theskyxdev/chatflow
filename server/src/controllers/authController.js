@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import User from '../models/User.js';
 import {
   generateAccessToken,
@@ -7,6 +8,23 @@ import {
   verifyPasswordResetToken,
 } from '../utils/jwt.js';
 import { sendPasswordResetEmail, sendWelcomeEmail } from '../utils/email.js';
+import {
+  isGoogleOAuthConfigured,
+  isGitHubOAuthConfigured,
+} from '../config/env.js';
+
+// Short-lived one-time codes so OAuth tokens never appear in redirect URLs
+const OAUTH_CODE_TTL_MS = 60 * 1000;
+const oauthCodes = new Map();
+
+const pruneExpiredOAuthCodes = () => {
+  const now = Date.now();
+  for (const [code, entry] of oauthCodes.entries()) {
+    if (entry.expiresAt <= now) {
+      oauthCodes.delete(code);
+    }
+  }
+};
 
 // Register new user
 export const register = async (req, res) => {
@@ -241,7 +259,7 @@ export const resetPassword = async (req, res) => {
   }
 };
 
-// OAuth success callback
+// OAuth success callback — redirects with a short-lived one-time code (never tokens)
 export const oauthSuccess = async (req, res) => {
   try {
     const user = req.user;
@@ -254,18 +272,60 @@ export const oauthSuccess = async (req, res) => {
     user.addRefreshToken(refreshToken);
     await user.save();
 
-    // Redirect to client with tokens
-    const clientUrl = process.env.CLIENT_URL;
-    res.redirect(
-      `${clientUrl}/auth/callback?accessToken=${accessToken}&refreshToken=${refreshToken}`
-    );
+    pruneExpiredOAuthCodes();
+    const code = crypto.randomBytes(32).toString('hex');
+    oauthCodes.set(code, {
+      accessToken,
+      refreshToken,
+      user: user.toJSON(),
+      expiresAt: Date.now() + OAUTH_CODE_TTL_MS,
+    });
+
+    // Redirect to client with one-time exchange code
+    const clientUrl = process.env.CLIENT_URL.replace(/\/+$/, '');
+    res.redirect(`${clientUrl}/auth/callback?code=${encodeURIComponent(code)}`);
   } catch (error) {
     console.error('OAuth success error:', error);
-    res.redirect(`${process.env.CLIENT_URL}/login?error=oauth_failed`);
+    const clientUrl = (process.env.CLIENT_URL || '').replace(/\/+$/, '');
+    res.redirect(`${clientUrl}/login?error=oauth_failed`);
   }
+};
+
+// Exchange a one-time OAuth code for tokens & user
+export const exchangeOAuthCode = (req, res) => {
+  pruneExpiredOAuthCodes();
+  const { code } = req.body || {};
+
+  if (!code || typeof code !== 'string') {
+    return res.status(400).json({ message: 'OAuth code is required' });
+  }
+
+  const entry = oauthCodes.get(code);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    oauthCodes.delete(code);
+    return res.status(400).json({ message: 'Invalid or expired OAuth code' });
+  }
+
+  // Consume code immediately so it cannot be replayed
+  oauthCodes.delete(code);
+
+  res.json({
+    accessToken: entry.accessToken,
+    refreshToken: entry.refreshToken,
+    user: entry.user,
+  });
+};
+
+// Return which OAuth providers are configured on the server
+export const getAuthProviders = (req, res) => {
+  res.json({
+    google: isGoogleOAuthConfigured(),
+    github: isGitHubOAuthConfigured(),
+  });
 };
 
 // OAuth failure callback
 export const oauthFailure = (req, res) => {
-  res.redirect(`${process.env.CLIENT_URL}/login?error=oauth_failed`);
+  const clientUrl = (process.env.CLIENT_URL || '').replace(/\/+$/, '');
+  res.redirect(`${clientUrl}/login?error=oauth_failed`);
 };

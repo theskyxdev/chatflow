@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { normalizeIdentifier } from '../utils/emailNormalize.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -152,8 +153,9 @@ userSchema.methods.toJSON = function () {
 
 // Static method to find by email or username
 userSchema.statics.findByEmailOrUsername = function (identifier) {
+  const normalized = normalizeIdentifier(identifier);
   return this.findOne({
-    $or: [{ email: identifier.toLowerCase() }, { username: identifier.toLowerCase() }],
+    $or: [{ email: normalized }, { username: normalized }],
   });
 };
 

@@ -40,6 +40,18 @@ validateEnv();
 const app = express();
 const server = createServer(app);
 
+// Trust reverse proxy headers (Render, Railway, Heroku, Nginx) for accurate IP rate limiting
+const trustProxyEnv = process.env.TRUST_PROXY;
+const trustProxySetting =
+  trustProxyEnv === undefined
+    ? 1
+    : trustProxyEnv === 'false'
+      ? false
+      : /^\d+$/.test(trustProxyEnv)
+        ? Number.parseInt(trustProxyEnv, 10)
+        : trustProxyEnv;
+app.set('trust proxy', trustProxySetting);
+
 // Initialize Socket.io
 const io = initializeSocket(server);
 

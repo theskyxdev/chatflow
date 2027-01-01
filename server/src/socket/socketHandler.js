@@ -4,10 +4,12 @@ import { verifyAccessToken } from '../utils/jwt.js';
 import User from '../models/User.js';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
+import { createSocketRateLimiter } from '../middleware/rateLimiter.js';
 
 // Store active socket connections and typing state
 const userSockets = new Map(); // userId -> Set of socketIds
 const typingUsers = new Map(); // conversationId -> Map<userId, Set<recipientId>>
+const socketMessageLimiter = createSocketRateLimiter({ windowMs: 60 * 1000, max: 30 });
 
 const MAX_MESSAGE_LENGTH = 5000;
 const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
@@ -155,6 +157,12 @@ export const initializeSocket = (server) => {
       try {
         if (!data || typeof data !== 'object') {
           const error = 'Invalid message payload';
+          socket.emit('error', { message: error });
+          return reply({ ok: false, error });
+        }
+
+        if (!socketMessageLimiter.allow(userId)) {
+          const error = 'You are sending messages too quickly, please slow down';
           socket.emit('error', { message: error });
           return reply({ ok: false, error });
         }

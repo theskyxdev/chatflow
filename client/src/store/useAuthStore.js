@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import api, { setTokenRefreshListener } from '../config/api';
+import api, { setTokenRefreshListener, setAuthFailureListener } from '../config/api';
 import { initializeSocket, disconnectSocket, setSocketAuthFailureHandler } from '../config/socket';
 import useChatStore from './useChatStore';
 
@@ -160,6 +160,33 @@ const useAuthStore = create((set, get) => ({
     }
   },
 
+  // Exchange one-time OAuth code for tokens & user
+  exchangeOAuthCode: async (code) => {
+    set({ isLoading: true, error: null });
+    try {
+      const { data } = await api.post('/auth/oauth/exchange', { code });
+
+      localStorage.setItem('accessToken', data.accessToken);
+      localStorage.setItem('refreshToken', data.refreshToken);
+
+      set({
+        user: data.user,
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        isAuthenticated: true,
+        isLoading: false,
+      });
+
+      initializeSocket(data.accessToken);
+
+      return { success: true };
+    } catch (error) {
+      const message = error.response?.data?.message || 'OAuth login failed';
+      set({ error: message, isLoading: false });
+      return { success: false, error: message };
+    }
+  },
+
   // Clear error
   clearError: () => set({ error: null }),
 }));
@@ -169,10 +196,10 @@ setTokenRefreshListener((newAccessToken) => {
   useAuthStore.setState({ accessToken: newAccessToken });
 });
 
-// Clear auth state if socket refresh fails permanently
-setSocketAuthFailureHandler(() => {
+const clearSessionLocally = () => {
   localStorage.removeItem('accessToken');
   localStorage.removeItem('refreshToken');
+  disconnectSocket();
   useChatStore.getState().clearChatState();
   useAuthStore.setState({
     user: null,
@@ -180,6 +207,10 @@ setSocketAuthFailureHandler(() => {
     refreshToken: null,
     isAuthenticated: false,
   });
-});
+};
+
+// Clear auth state if HTTP or socket refresh fails permanently (no hard reload)
+setAuthFailureListener(clearSessionLocally);
+setSocketAuthFailureHandler(clearSessionLocally);
 
 export default useAuthStore;

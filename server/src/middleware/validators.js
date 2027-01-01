@@ -43,7 +43,9 @@ export const loginValidator = [
   body('identifier')
     .trim()
     .notEmpty()
-    .withMessage('Email or username is required'),
+    .withMessage('Email or username is required')
+    .if((value) => typeof value === 'string' && value.includes('@'))
+    .normalizeEmail(),
   body('password')
     .notEmpty()
     .withMessage('Password is required'),
