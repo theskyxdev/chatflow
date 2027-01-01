@@ -363,6 +363,27 @@ const useChatStore = create((set, get) => ({
     }));
   },
 
+  // Update a participant's avatar immediately across conversations and current chat
+  updateUserAvatar: (userId, avatarUrl) => {
+    const targetId = String(userId);
+    set((state) => ({
+      conversations: state.conversations.map((conv) => ({
+        ...conv,
+        participants: (conv.participants || []).map((p) =>
+          extractId(p) === targetId ? { ...p, avatarUrl } : p
+        ),
+      })),
+      currentConversation: state.currentConversation
+        ? {
+            ...state.currentConversation,
+            participants: (state.currentConversation.participants || []).map((p) =>
+              extractId(p) === targetId ? { ...p, avatarUrl } : p
+            ),
+          }
+        : null,
+    }));
+  },
+
   // Update single user online status
   updateUserOnlineStatus: (userId, isOnline) => {
     const targetId = String(userId);

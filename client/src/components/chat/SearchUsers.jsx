@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import useChatStore from '../../store/useChatStore';
+import Avatar from '../common/Avatar';
 
 function SearchUsers({ onSelect }) {
   const [query, setQuery] = useState('');
@@ -97,10 +98,10 @@ function SearchUsers({ onSelect }) {
               onClick={() => handleSelectUser(user)}
               className="w-full text-left p-3 hover:bg-gray-100 dark:hover:bg-dark-700 border-b border-gray-200 dark:border-dark-700 last:border-b-0 flex items-center gap-3 transition"
             >
-              <img
-                src={user.avatarUrl || 'https://via.placeholder.com/40'}
-                alt={user.username}
-                className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+              <Avatar
+                src={user.avatarUrl}
+                name={user.name || user.username}
+                className="w-10 h-10"
               />
               <span className="font-medium text-sm">@{user.username}</span>
             </button>

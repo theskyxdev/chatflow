@@ -1,6 +1,7 @@
 import { formatMessageTime } from '../../utils/date';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
+import Avatar from '../common/Avatar';
 
 const extractId = (value) => {
   if (!value) return '';
@@ -47,10 +48,10 @@ function ConversationList({ conversations }) {
             <div className="flex gap-3">
               {/* Avatar */}
               <div className="relative flex-shrink-0">
-                <img
-                  src={otherUser?.avatarUrl || 'https://via.placeholder.com/48'}
-                  alt={otherUser?.name}
-                  className="w-12 h-12 rounded-full object-cover"
+                <Avatar
+                  src={otherUser?.avatarUrl}
+                  name={otherUser?.name || otherUser?.username}
+                  className="w-12 h-12"
                 />
                 {otherUser?.isOnline && (
                   <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-white dark:border-dark-900"></div>

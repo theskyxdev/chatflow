@@ -141,8 +141,8 @@ const useAuthStore = create((set, get) => ({
       set((state) => ({
         user: { ...state.user, avatarUrl: data.avatarUrl },
       }));
-      
-      return { success: true };
+
+      return { success: true, avatarUrl: data.avatarUrl };
     } catch (error) {
       const message = error.response?.data?.message || 'Upload failed';
       return { success: false, error: message };

@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import useSocket from '../../hooks/useSocket';
 import { formatMessageTime, getMessageGroupDate } from '../../utils/date';
 import MessageInput from './MessageInput';
+import Avatar from '../common/Avatar';
 
 const extractId = (value) => {
   if (!value) return '';
@@ -12,8 +15,18 @@ const extractId = (value) => {
 };
 
 function ChatWindow({ conversation, onBack }) {
+  const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { messages, typingUsers, clearUnreadCount } = useChatStore();
+  const {
+    messages,
+    typingUsers,
+    clearUnreadCount,
+    fetchMessages,
+    hasMoreMessages,
+    isLoadingMessages,
+    messagePage,
+    deleteConversation,
+  } = useChatStore();
   const {
     sendMessage,
     retryMessage,
@@ -28,15 +41,37 @@ function ChatWindow({ conversation, onBack }) {
   const seenEmittedRef = useRef(new Set());
   const messageNodeMapRef = useRef(new Map());
   const observerRef = useRef(null);
+  const headerMenuRef = useRef(null);
+  const isPrependingRef = useRef(false);
+  const prevScrollHeightRef = useRef(0);
+  const prevScrollTopRef = useRef(0);
+  const initialScrollDoneForRef = useRef(null);
+
   const [isScrolledToBottom, setIsScrolledToBottom] = useState(true);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
 
   const conversationId = conversation?._id || null;
   const currentUserId = user?._id ? String(user._id) : null;
+
+  // Close header menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target)) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Join conversation and mark read only when tab is visible
   useEffect(() => {
     seenEmittedRef.current.clear();
     messageNodeMapRef.current.clear();
+    isPrependingRef.current = false;
+    initialScrollDoneForRef.current = null;
+    setHeaderMenuOpen(false);
+    setIsScrolledToBottom(true);
 
     if (!conversationId) return;
 
@@ -66,7 +101,6 @@ function ChatWindow({ conversation, onBack }) {
       clearUnreadCount(conversationId);
       markConversationAsReadSocket(conversationId);
 
-      // Re-check any observed incoming message nodes inside the viewport
       const container = messagesContainerRef.current;
       if (!container) return;
       const containerRect = container.getBoundingClientRect();
@@ -144,19 +178,68 @@ function ChatWindow({ conversation, onBack }) {
     []
   );
 
-  // Scroll to bottom on new messages when already near bottom
-  useEffect(() => {
+  // Preserve scroll position when prepending older messages; scroll to bottom otherwise
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    if (isPrependingRef.current) {
+      const delta = container.scrollHeight - prevScrollHeightRef.current;
+      container.scrollTop = prevScrollTopRef.current + delta;
+      isPrependingRef.current = false;
+      return;
+    }
+
+    if (messages.length > 0 && initialScrollDoneForRef.current !== conversationId) {
+      initialScrollDoneForRef.current = conversationId;
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+
     if (isScrolledToBottom) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isScrolledToBottom]);
+  }, [messages, conversationId, isScrolledToBottom]);
 
-  // Handle scroll
-  const handleScroll = useCallback((e) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.target;
-    const isBottom = scrollHeight - scrollTop - clientHeight < 40;
-    setIsScrolledToBottom(isBottom);
-  }, []);
+  // Handle scroll: track bottom state & load older messages on scroll up
+  const handleScroll = useCallback(
+    (e) => {
+      const container = e.target;
+      const { scrollTop, scrollHeight, clientHeight } = container;
+      const isBottom = scrollHeight - scrollTop - clientHeight < 40;
+      setIsScrolledToBottom(isBottom);
+
+      if (
+        scrollTop < 60 &&
+        hasMoreMessages &&
+        !isLoadingMessages &&
+        !isPrependingRef.current &&
+        conversationId &&
+        messages.length > 0
+      ) {
+        isPrependingRef.current = true;
+        prevScrollHeightRef.current = scrollHeight;
+        prevScrollTopRef.current = scrollTop;
+        fetchMessages(conversationId, messagePage + 1).catch(() => {
+          isPrependingRef.current = false;
+        });
+      }
+    },
+    [hasMoreMessages, isLoadingMessages, conversationId, messages.length, fetchMessages, messagePage]
+  );
+
+  const handleDeleteConversation = useCallback(async () => {
+    setHeaderMenuOpen(false);
+    if (!conversationId) return;
+    if (!confirm('Delete this conversation and all its messages for both users?')) return;
+
+    const result = await deleteConversation(conversationId);
+    if (result.success) {
+      toast.success('Conversation deleted');
+    } else {
+      toast.error(result.error || 'Failed to delete conversation');
+    }
+  }, [conversationId, deleteConversation]);
 
   // Early return is safe now that all hooks have been called unconditionally
   if (!user || !user._id) {
@@ -193,8 +276,9 @@ function ChatWindow({ conversation, onBack }) {
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-dark-800">
-        <div className="flex items-center gap-3 flex-1">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
           <button
+            type="button"
             onClick={onBack}
             className="md:hidden p-2 hover:bg-gray-100 dark:hover:bg-dark-800 rounded-lg"
             aria-label="Back to conversations"
@@ -204,26 +288,57 @@ function ChatWindow({ conversation, onBack }) {
             </svg>
           </button>
 
-          <img
-            src={otherUser?.avatarUrl || 'https://via.placeholder.com/40'}
-            alt={otherUser?.name}
-            className="w-10 h-10 rounded-full object-cover"
+          <Avatar
+            src={otherUser?.avatarUrl}
+            name={otherUser?.name || otherUser?.username}
+            className="w-10 h-10 cursor-pointer"
+            onClick={() => otherUser?._id && navigate(`/profile/${otherUser._id}`)}
           />
 
-          <div className="flex-1">
-            <p className="font-medium">{otherUser?.name}</p>
+          <div className="flex-1 min-w-0">
+            <p className="font-medium truncate">{otherUser?.name}</p>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {otherUser?.isOnline ? '🟢 Online' : '🔘 Offline'}
             </p>
           </div>
         </div>
 
-        {/* Menu */}
-        <button className="p-2 hover:bg-gray-100 dark:hover:bg-dark-800 rounded-lg">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
-          </svg>
-        </button>
+        {/* Header menu */}
+        <div className="relative" ref={headerMenuRef}>
+          <button
+            type="button"
+            onClick={() => setHeaderMenuOpen((open) => !open)}
+            className="p-2 hover:bg-gray-100 dark:hover:bg-dark-800 rounded-lg"
+            aria-label="Conversation options"
+            aria-expanded={headerMenuOpen}
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+            </svg>
+          </button>
+
+          {headerMenuOpen && (
+            <div className="absolute right-0 mt-1 w-48 bg-white dark:bg-dark-800 rounded-lg shadow-lg border border-gray-200 dark:border-dark-700 z-30">
+              <button
+                type="button"
+                onClick={() => {
+                  setHeaderMenuOpen(false);
+                  if (otherUser?._id) navigate(`/profile/${otherUser._id}`);
+                }}
+                className="w-full text-left px-4 py-2 hover:bg-gray-100 dark:hover:bg-dark-700 rounded-t-lg"
+              >
+                View profile
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteConversation}
+                className="w-full text-left px-4 py-2 hover:bg-red-100 dark:hover:bg-red-900 text-red-600 rounded-b-lg"
+              >
+                Delete conversation
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Messages */}
@@ -232,6 +347,17 @@ function ChatWindow({ conversation, onBack }) {
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto p-4 space-y-4"
       >
+        {isLoadingMessages && messages.length > 0 && (
+          <div className="text-center text-xs text-gray-500 dark:text-gray-400 py-2">
+            Loading older messages...
+          </div>
+        )}
+        {!hasMoreMessages && messages.length > 0 && (
+          <div className="text-center text-xs text-gray-400 dark:text-gray-500 py-1">
+            Beginning of conversation
+          </div>
+        )}
+
         {Object.entries(groupedMessages).map(([date, dateMessages]) => (
           <div key={date}>
             {/* Date separator */}
@@ -261,10 +387,10 @@ function ChatWindow({ conversation, onBack }) {
                   >
                     {/* Show avatar for other person's messages on the left */}
                     {!isOwn && (
-                      <img
-                        src={otherUser?.avatarUrl || 'https://via.placeholder.com/32'}
-                        alt={otherUser?.name}
-                        className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                      <Avatar
+                        src={otherUser?.avatarUrl}
+                        name={otherUser?.name || otherUser?.username}
+                        className="w-8 h-8"
                       />
                     )}
 

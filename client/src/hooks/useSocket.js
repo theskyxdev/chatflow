@@ -2,6 +2,8 @@ import { useEffect, useCallback, useState } from 'react';
 import { getSocket, subscribeSocket, onSocketReconnect } from '../config/socket';
 import useChatStore from '../store/useChatStore';
 import useAuthStore from '../store/useAuthStore';
+import useThemeStore from '../store/useThemeStore';
+import { playMessageSound, showMessageNotification } from '../utils/notifications';
 
 // Track active listener registration per socket instance (ref-counted so
 // multiple components using useSocket share a single set of listeners and
@@ -29,6 +31,40 @@ const attachListenersForSocket = (socket) => {
     }
 
     chatStore.addMessage(message, { currentUserId });
+
+    // Notify on incoming messages from other users when not actively viewing this chat
+    const senderId =
+      typeof message.senderId === 'object' ? message.senderId?._id : message.senderId;
+    const isFromOther = senderId && String(senderId) !== String(currentUserId);
+    const isOpenChat =
+      String(chatStore.currentConversation?._id || '') === String(message.conversationId || '');
+    const isTabVisible =
+      typeof document === 'undefined' || document.visibilityState === 'visible';
+
+    if (isFromOther && (!isOpenChat || !isTabVisible)) {
+      const { soundEnabled, notificationsEnabled } = useThemeStore.getState();
+      if (soundEnabled) {
+        playMessageSound();
+      }
+      if (notificationsEnabled && !isTabVisible) {
+        const senderName =
+          typeof message.senderId === 'object'
+            ? message.senderId?.name || message.senderId?.username
+            : 'New message';
+        showMessageNotification({
+          title: senderName,
+          body: message.text,
+          onClick: () => {
+            const targetConv = useChatStore
+              .getState()
+              .conversations.find((c) => String(c._id) === String(message.conversationId));
+            if (targetConv) {
+              useChatStore.getState().setCurrentConversation(targetConv);
+            }
+          },
+        });
+      }
+    }
   };
 
   const handleNewConversation = (conversation) => {
