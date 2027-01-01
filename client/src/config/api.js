@@ -10,6 +10,39 @@ const api = axios.create({
   },
 });
 
+// Single-flight refresh promise shared by concurrent callers (axios & socket)
+let refreshPromise = null;
+let onTokenRefreshed = null;
+
+export const setTokenRefreshListener = (callback) => {
+  onTokenRefreshed = callback;
+};
+
+export const refreshAccessToken = () => {
+  if (refreshPromise) return refreshPromise;
+
+  const refreshToken = localStorage.getItem('refreshToken');
+  if (!refreshToken) {
+    return Promise.reject(new Error('No refresh token'));
+  }
+
+  refreshPromise = axios
+    .post(`${API_URL}/api/auth/refresh`, { refreshToken })
+    .then(({ data }) => {
+      if (!data?.accessToken) {
+        throw new Error('No access token returned');
+      }
+      localStorage.setItem('accessToken', data.accessToken);
+      onTokenRefreshed?.(data.accessToken);
+      return data.accessToken;
+    })
+    .finally(() => {
+      refreshPromise = null;
+    });
+
+  return refreshPromise;
+};
+
 // Request interceptor - add auth token
 api.interceptors.request.use(
   (config) => {
@@ -33,22 +66,10 @@ api.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem('refreshToken');
-        
-        if (!refreshToken) {
-          throw new Error('No refresh token');
-        }
-
-        // Try to refresh token
-        const { data } = await axios.post(`${API_URL}/api/auth/refresh`, {
-          refreshToken,
-        });
-
-        // Save new access token
-        localStorage.setItem('accessToken', data.accessToken);
+        const newAccessToken = await refreshAccessToken();
 
         // Retry original request with new token
-        originalRequest.headers.Authorization = `Bearer ${data.accessToken}`;
+        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return api(originalRequest);
       } catch (refreshError) {
         // Refresh failed - clear tokens and redirect to login

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import api from '../config/api';
-import { initializeSocket, disconnectSocket } from '../config/socket';
+import api, { setTokenRefreshListener } from '../config/api';
+import { initializeSocket, disconnectSocket, setSocketAuthFailureHandler } from '../config/socket';
+import useChatStore from './useChatStore';
 
 const useAuthStore = create((set, get) => ({
   user: null,
@@ -70,7 +71,9 @@ const useAuthStore = create((set, get) => ({
   logout: async () => {
     try {
       const { refreshToken } = get();
-      await api.post('/auth/logout', { refreshToken });
+      if (refreshToken && get().accessToken) {
+        await api.post('/auth/logout', { refreshToken });
+      }
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
@@ -78,6 +81,7 @@ const useAuthStore = create((set, get) => ({
       localStorage.removeItem('refreshToken');
       
       disconnectSocket();
+      useChatStore.getState().clearChatState();
       
       set({
         user: null,
@@ -159,5 +163,23 @@ const useAuthStore = create((set, get) => ({
   // Clear error
   clearError: () => set({ error: null }),
 }));
+
+// Keep store token synced after silent refresh
+setTokenRefreshListener((newAccessToken) => {
+  useAuthStore.setState({ accessToken: newAccessToken });
+});
+
+// Clear auth state if socket refresh fails permanently
+setSocketAuthFailureHandler(() => {
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('refreshToken');
+  useChatStore.getState().clearChatState();
+  useAuthStore.setState({
+    user: null,
+    accessToken: null,
+    refreshToken: null,
+    isAuthenticated: false,
+  });
+});
 
 export default useAuthStore;

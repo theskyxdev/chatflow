@@ -1,5 +1,6 @@
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
+import { emitToParticipants, isUserOnline } from '../socket/socketHandler.js';
 
 // Get messages for a conversation
 export const getMessages = async (req, res) => {
@@ -78,10 +79,24 @@ export const sendMessage = async (req, res) => {
     conversation.updatedAt = new Date();
     await conversation.save();
 
+    // Mark delivered if recipient is online
+    const recipientId = conversation.participants.find(
+      (p) => String(p) !== String(userId)
+    );
+    if (recipientId && isUserOnline(recipientId)) {
+      message.status = 'delivered';
+      await message.save();
+    }
+
     // Populate sender info
     await message.populate('senderId', 'name username avatarUrl');
+    const messageObj = message.toJSON();
 
-    res.status(201).json({ message });
+    // Notify both participants via personal rooms
+    const io = req.app.get('io');
+    emitToParticipants(io, conversation, 'receive_message', { message: messageObj });
+
+    res.status(201).json({ message: messageObj });
   } catch (error) {
     console.error('Send message error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -132,6 +147,14 @@ export const markMessageAsSeen = async (req, res) => {
 
     await message.save();
 
+    const io = req.app.get('io');
+    emitToParticipants(io, conversation, 'message_read', {
+      messageId: String(message._id),
+      conversationId: String(conversation._id),
+      userId: String(userId),
+      seenAt: new Date(),
+    });
+
     res.json({ message });
   } catch (error) {
     console.error('Mark message as seen error:', error);
@@ -156,7 +179,8 @@ export const markConversationAsSeen = async (req, res) => {
     }
 
     // Update all unseen messages from other participants
-    await Message.updateMany(
+    const seenAt = new Date();
+    const result = await Message.updateMany(
       {
         conversationId,
         senderId: { $ne: userId },
@@ -167,11 +191,20 @@ export const markConversationAsSeen = async (req, res) => {
         $push: {
           seenBy: {
             userId,
-            seenAt: new Date(),
+            seenAt,
           },
         },
       }
     );
+
+    if (result.modifiedCount > 0) {
+      const io = req.app.get('io');
+      emitToParticipants(io, conversation, 'conversation_read', {
+        conversationId: String(conversation._id),
+        userId: String(userId),
+        seenAt,
+      });
+    }
 
     res.json({ message: 'Messages marked as seen' });
   } catch (error) {

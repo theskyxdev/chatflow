@@ -2,28 +2,40 @@ import { formatMessageTime } from '../../utils/date';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 
+const extractId = (value) => {
+  if (!value) return '';
+  if (typeof value === 'object') return String(value._id || '');
+  return String(value);
+};
+
 function ConversationList({ conversations }) {
   const { setCurrentConversation, currentConversation } = useChatStore();
   const { user } = useAuthStore();
 
+  const currentUserId = extractId(user);
+
   const getOtherParticipant = (conversation) => {
-    return conversation.participants.find(p => p._id !== user?._id);
+    return conversation.participants.find(
+      (p) => extractId(p) !== currentUserId
+    );
   };
 
-  const getLastMessagePreview = (message, conversation) => {
+  const getLastMessagePreview = (message) => {
     if (!message) return 'No messages yet';
-    
-    const isOwn = message.senderId === user?._id;
+
+    const messageSenderId = extractId(message.senderId);
+    const isOwn = currentUserId && messageSenderId === currentUserId;
     const prefix = isOwn ? 'You: ' : '';
-    return prefix + (message.text.length > 50 ? message.text.substring(0, 50) + '...' : message.text);
+    const text = message.text || '';
+    return prefix + (text.length > 50 ? text.substring(0, 50) + '...' : text);
   };
 
   return (
     <div className="divide-y divide-gray-200 dark:divide-dark-800">
       {conversations.map((conversation) => {
         const otherUser = getOtherParticipant(conversation);
-        const isActive = currentConversation?._id === conversation._id;
-        
+        const isActive = extractId(currentConversation) === extractId(conversation);
+
         return (
           <button
             key={conversation._id}
@@ -56,7 +68,7 @@ function ConversationList({ conversations }) {
                   )}
                 </div>
                 <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
-                  {getLastMessagePreview(conversation.lastMessage, conversation)}
+                  {getLastMessagePreview(conversation.lastMessage)}
                 </p>
                 {conversation.unreadCount > 0 && (
                   <div className="inline-block mt-1 px-2 py-0.5 bg-primary-600 text-white text-xs rounded-full">
