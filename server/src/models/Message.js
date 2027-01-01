@@ -43,9 +43,8 @@ const messageSchema = new mongoose.Schema(
   }
 );
 
-// Indexes for efficient queries
+// Indexes for efficient queries (senderId already declares index: true)
 messageSchema.index({ conversationId: 1, createdAt: -1 });
-messageSchema.index({ senderId: 1 });
 messageSchema.index({ status: 1 });
 
 // Text index for message search
