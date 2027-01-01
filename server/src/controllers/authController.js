@@ -37,8 +37,8 @@ export const register = async (req, res) => {
     const accessToken = generateAccessToken(user._id);
     const refreshToken = generateRefreshToken(user._id);
 
-    // Save refresh token
-    user.refreshTokens.push({ token: refreshToken });
+    // Save refresh token (prunes expired tokens and caps count)
+    user.addRefreshToken(refreshToken);
     await user.save();
 
     // Send welcome email (non-blocking)
@@ -81,14 +81,8 @@ export const login = async (req, res) => {
     const accessToken = generateAccessToken(user._id);
     const refreshToken = generateRefreshToken(user._id);
 
-    // Save refresh token
-    user.refreshTokens.push({ token: refreshToken });
-    
-    // Limit stored refresh tokens to last 5
-    if (user.refreshTokens.length > 5) {
-      user.refreshTokens = user.refreshTokens.slice(-5);
-    }
-    
+    // Save refresh token (prunes expired tokens and caps count)
+    user.addRefreshToken(refreshToken);
     await user.save();
 
     res.json({
@@ -146,6 +140,17 @@ export const refreshToken = async (req, res) => {
     });
 
     if (!user) {
+      return res.status(401).json({ message: 'Invalid refresh token' });
+    }
+
+    // Prune expired refresh tokens in code (no TTL index on User)
+    const tokensChanged = user.pruneRefreshTokens();
+    if (tokensChanged) {
+      await user.save();
+    }
+
+    const tokenStillValid = user.refreshTokens.some((entry) => entry.token === refreshToken);
+    if (!tokenStillValid) {
       return res.status(401).json({ message: 'Invalid refresh token' });
     }
 
@@ -245,11 +250,8 @@ export const oauthSuccess = async (req, res) => {
     const accessToken = generateAccessToken(user._id);
     const refreshToken = generateRefreshToken(user._id);
 
-    // Save refresh token
-    user.refreshTokens.push({ token: refreshToken });
-    if (user.refreshTokens.length > 5) {
-      user.refreshTokens = user.refreshTokens.slice(-5);
-    }
+    // Save refresh token (prunes expired tokens and caps count)
+    user.addRefreshToken(refreshToken);
     await user.save();
 
     // Redirect to client with tokens

@@ -1,5 +1,6 @@
 import User from '../models/User.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../config/cloudinary.js';
+import { isCloudinaryConfigured } from '../config/env.js';
 import fs from 'fs/promises';
 
 // Get current user
@@ -69,6 +70,15 @@ export const uploadAvatar = async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    if (!isCloudinaryConfigured()) {
+      await fs.unlink(req.file.path).catch((err) =>
+        console.error('Failed to delete local file:', err)
+      );
+      return res.status(503).json({
+        message: 'Avatar uploads are disabled because Cloudinary is not configured',
+      });
     }
 
     const user = await User.findById(req.userId);

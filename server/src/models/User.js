@@ -69,7 +69,6 @@ const userSchema = new mongoose.Schema(
         createdAt: {
           type: Date,
           default: Date.now,
-          expires: 604800, // 7 days in seconds
         },
       },
     ],
@@ -79,10 +78,49 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Index for search functionality
+// Index for search functionality (email and username already have unique indexes)
 userSchema.index({ name: 'text', username: 'text' });
-userSchema.index({ email: 1 });
-userSchema.index({ username: 1 });
+
+export const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const MAX_REFRESH_TOKENS = 5;
+
+// Remove expired refresh tokens and keep at most maxCount newest entries
+userSchema.methods.pruneRefreshTokens = function (
+  maxAgeMs = REFRESH_TOKEN_TTL_MS,
+  maxCount = MAX_REFRESH_TOKENS
+) {
+  const now = Date.now();
+  const original = this.refreshTokens || [];
+  let filtered = original.filter((entry) => {
+    if (!entry || !entry.token) return false;
+    const createdAtMs = entry.createdAt ? new Date(entry.createdAt).getTime() : NaN;
+    if (Number.isNaN(createdAtMs)) return false;
+    return now - createdAtMs < maxAgeMs;
+  });
+
+  if (filtered.length > maxCount) {
+    filtered = filtered.slice(-maxCount);
+  }
+
+  const changed = filtered.length !== original.length;
+  if (changed) {
+    this.refreshTokens = filtered;
+  }
+  return changed;
+};
+
+// Prune expired tokens, append a new one, and cap stored token count
+userSchema.methods.addRefreshToken = function (
+  token,
+  maxAgeMs = REFRESH_TOKEN_TTL_MS,
+  maxCount = MAX_REFRESH_TOKENS
+) {
+  this.pruneRefreshTokens(maxAgeMs, maxCount);
+  this.refreshTokens.push({ token, createdAt: new Date() });
+  if (this.refreshTokens.length > maxCount) {
+    this.refreshTokens = this.refreshTokens.slice(-maxCount);
+  }
+};
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {

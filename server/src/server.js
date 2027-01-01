@@ -1,17 +1,15 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'http';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 
-// Load environment variables
-dotenv.config();
-
 // Import configurations
+import { validateEnv } from './config/env.js';
 import connectDB from './config/database.js';
 import initializeSocket from './socket/socketHandler.js';
 
@@ -34,6 +32,9 @@ const uploadsDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
+
+// Validate required environment variables before starting
+validateEnv();
 
 // Initialize Express app
 const app = express();
