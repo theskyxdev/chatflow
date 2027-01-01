@@ -256,10 +256,4 @@ chatflow/
 **Server → Client:**  
 `receive_message`, `new_conversation`, `conversation_deleted`, `online_users`, `user_online`, `user_offline`, `user_typing`, `user_stop_typing`, `message_delivered`, `message_read`, `conversation_read`, `error`
 
-<<<<<<< HEAD
-## License
 
-MIT
-=======
--AKASH KUMBHAR
->>>>>>> origin/main
